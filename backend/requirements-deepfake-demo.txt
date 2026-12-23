@@ -1,0 +1,8 @@
+# Optional dependencies for the three local Deepfake demo detectors.
+# Install a matching PyTorch/torchvision pair for the machine's CPU or CUDA.
+torch>=2.1,<3.0
+torchvision>=0.16
+transformers==4.56.2
+safetensors>=0.4.3
+onnxruntime>=1.17
+onnx2torch==1.5.15

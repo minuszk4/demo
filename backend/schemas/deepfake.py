@@ -77,8 +77,20 @@ class FaceFinding(BaseModel):
     face_bbox: list[int] = Field(min_length=4, max_length=4)
     deepfake_score: Optional[float] = Field(default=None, ge=0, le=100)
     classification: Optional[str] = None
+    score_scope: Optional[Literal["face", "whole_image"]] = None
+    inference_ms: Optional[float] = Field(default=None, ge=0)
     artifacts: list[str] = Field(default_factory=list)
     grad_cam_available: bool = False
+    grad_cam_signed: bool = False
+    grad_cam_target_class: Optional[str] = None
+
+
+class GradCamRegion(BaseModel):
+    """Grad-CAM artifact associated with one detected face."""
+
+    face_index: int = Field(ge=1)
+    face_bbox: list[int] = Field(min_length=4, max_length=4)
+    artifact: str = Field(min_length=1, max_length=1_000_000)
 
 
 class FrameFinding(BaseModel):
@@ -93,6 +105,11 @@ class FrameFinding(BaseModel):
     face_bbox: Optional[list[int]] = None
     face_count: int = Field(default=0, ge=0)
     face_findings: list[FaceFinding] = Field(default_factory=list)
+    grad_cam_regions: list[GradCamRegion] = Field(default_factory=list)
+    analysis_scope: Optional[str] = None
+    grad_cam_available: bool = False
+    grad_cam_signed: bool = False
+    grad_cam_target_class: Optional[str] = None
     artifacts: list[str] = Field(default_factory=list)
     explanation: ExplanationBundle = Field(default_factory=ExplanationBundle)
 
@@ -111,9 +128,13 @@ class MediaResult(BaseModel):
     model_predictions: list[ModelPrediction] = Field(default_factory=list)
     face_bbox: Optional[list[int]] = None
     face_count: int = Field(default=0, ge=0)
+    analysis_scope: Optional[str] = None
     face_findings: list[FaceFinding] = Field(default_factory=list)
+    grad_cam_regions: list[GradCamRegion] = Field(default_factory=list)
     client_filter_stats: Optional[dict] = None
     grad_cam_available: bool = False
+    grad_cam_signed: bool = False
+    grad_cam_target_class: Optional[str] = None
     artifacts: list[str] = Field(default_factory=list)
     face_detected: bool = True
     error: Optional[str] = None

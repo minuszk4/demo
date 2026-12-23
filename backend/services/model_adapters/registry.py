@@ -47,34 +47,70 @@ def _get_deepfake_branch_adapter():
     return _branch_adapter("deepfake", settings.deepfake_models, settings.deepfake_adapter)
 
 
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=1)
 def get_deepfake_adapter(detector_name: str | None = None):
     """Resolve the configured Deepfake branch or one named detector."""
     from config import get_settings
     settings = get_settings()
-    branch = _get_deepfake_branch_adapter()
-    if detector_name is None:
-        return branch
+    if detector_name is not None:
+        # Resolve trial models before constructing the legacy branch. This keeps
+        # an unused default model out of memory when a trial is selected.
+        for index, specification in enumerate(settings.deepfake_trial_models, start=1):
+            if not isinstance(specification, dict):
+                raise ValueError(f"DEEPFAKE_TRIAL_MODELS entry {index} must be a JSON object.")
+            name = str(specification.get("name") or f"deepfake_trial_{index}").strip()
+            if name == detector_name:
+                return _get_trial_adapter(name)
 
-    if not settings.deepfake_models:
-        if detector_name == settings.active_model:
+        branch = _get_deepfake_branch_adapter()
+        for name, adapter in getattr(branch, "members", []):
+            if name == detector_name:
+                return adapter
+        if not settings.deepfake_models and detector_name == settings.active_model:
             return branch
         raise ValueError(f"Unknown Deepfake detector: {detector_name}")
 
-    for name, adapter in getattr(branch, "members", []):
-        if name == detector_name:
-            return adapter
+    branch = _get_deepfake_branch_adapter()
+    if detector_name is None:
+        return branch
     raise ValueError(f"Unknown Deepfake detector: {detector_name}")
+
+
+@lru_cache(maxsize=1)
+def _get_trial_adapter(detector_name: str):
+    """Cache only the chosen trial model to bound CPU/GPU memory use."""
+    from config import get_settings
+    settings = get_settings()
+    for index, specification in enumerate(settings.deepfake_trial_models, start=1):
+        if not isinstance(specification, dict):
+            raise ValueError(f"DEEPFAKE_TRIAL_MODELS entry {index} must be a JSON object.")
+        name = str(specification.get("name") or f"deepfake_trial_{index}").strip()
+        if name != detector_name:
+            continue
+        adapter_path = specification.get("adapter")
+        if not isinstance(adapter_path, str) or ":" not in adapter_path:
+            raise ValueError(f"DEEPFAKE_TRIAL_MODELS entry {name!r} needs adapter='module:Class'.")
+        options = specification.get("options", {})
+        if not isinstance(options, dict):
+            raise ValueError(f"DEEPFAKE_TRIAL_MODELS entry {name!r} options must be a JSON object.")
+        return _load(adapter_path, options)
+    raise ValueError(f"Unknown Deepfake trial detector: {detector_name}")
 
 
 def get_configured_deepfake_detector_names() -> list[str]:
     from config import get_settings
     settings = get_settings()
-    if not settings.deepfake_models:
-        return [settings.active_model]
-    return [str(item.get("name") or f"deepfake_model_{index}").strip()
-            for index, item in enumerate(settings.deepfake_models, start=1)
-            if isinstance(item, dict)]
+    names = ([str(item.get("name") or f"deepfake_model_{index}").strip()
+              for index, item in enumerate(settings.deepfake_models, start=1)
+              if isinstance(item, dict)] if settings.deepfake_models else [])
+    for index, item in enumerate(settings.deepfake_trial_models, start=1):
+        if isinstance(item, dict):
+            name = str(item.get("name") or f"deepfake_trial_{index}").strip()
+            if name and name not in names:
+                names.append(name)
+    if not names:
+        names.append(settings.active_model)
+    return names
 
 
 @lru_cache(maxsize=1)
@@ -86,5 +122,6 @@ def get_phishing_adapter():
 
 def reset_adapters() -> None:
     get_deepfake_adapter.cache_clear()
+    _get_trial_adapter.cache_clear()
     _get_deepfake_branch_adapter.cache_clear()
     get_phishing_adapter.cache_clear()

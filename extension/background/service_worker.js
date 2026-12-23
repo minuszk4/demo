@@ -55,6 +55,17 @@ function getBadgeSpecFromFusionState(state = {}) {
   return RELATION_GRAPH_BADGE_MAP[decision] || null;
 }
 
+function apiRequestHeaders(endpoint, headers = {}) {
+  const result = { ...headers };
+  try {
+    const host = new URL(endpoint).hostname.toLowerCase();
+    if (host.endsWith('.ngrok-free.dev') || host.endsWith('.ngrok.app') || host.endsWith('.ngrok.io')) {
+      result['ngrok-skip-browser-warning'] = 'true';
+    }
+  } catch { /* The request path reports invalid endpoints. */ }
+  return result;
+}
+
 function applyBadgeSpec(tabId, spec) {
   if (!tabId || typeof chrome === 'undefined' || !chrome.action) return;
   if (!spec) {
@@ -175,7 +186,7 @@ async function handleBackgroundScan(msg) {
     try {
       res = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: apiRequestHeaders(endpoint, { 'Content-Type': 'application/json' }),
         body: JSON.stringify(payload),
         signal: controller.signal,
       });

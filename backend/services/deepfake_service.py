@@ -22,8 +22,31 @@ from services.model_adapters.registry import get_deepfake_adapter
 from services.explanation_aggregation import aggregate_explanations, normalize_model_explanation
 
 logger = logging.getLogger(__name__)
-def _flagged_threshold() -> float:
-    return float(get_settings().deepfake_threshold) * 100.0
+
+
+def _is_deepfake_label(value: str | None) -> bool:
+    return str(value or "").upper() in {"DEEPFAKE", "FAKE", "MANIPULATED", "AI_GENERATED"}
+
+
+def _is_authentic_label(value: str | None) -> bool:
+    return str(value or "").upper() in {"AUTHENTIC", "REAL"}
+
+
+def _classification_from_items(items: list[MediaResult], *, majority: bool = False) -> str | None:
+    labels = [item.classification for item in items if item.status == PipelineStatus.COMPLETED]
+    fake_count = sum(_is_deepfake_label(label) for label in labels)
+    authentic_count = sum(_is_authentic_label(label) for label in labels)
+    if majority:
+        if fake_count > authentic_count:
+            return "DEEPFAKE"
+        if authentic_count > fake_count:
+            return "AUTHENTIC"
+        return None
+    if fake_count:
+        return "DEEPFAKE"
+    if labels and authentic_count == len(labels):
+        return "AUTHENTIC"
+    return None
 
 
 async def download_image(url: str) -> np.ndarray | None:
@@ -126,8 +149,12 @@ async def _analyze_single_media(item: MediaItem, detector_model: str | None = No
         model_predictions=model_predictions,
         face_bbox=prediction.metadata.get("face_bbox"),
         face_count=int(prediction.metadata.get("face_count", 1 if face_detected else 0) or 0),
+        analysis_scope=prediction.metadata.get("analysis_scope"),
         face_findings=prediction.metadata.get("face_findings", []),
+        grad_cam_regions=prediction.metadata.get("grad_cam_regions", []),
         grad_cam_available=bool(prediction.metadata.get("grad_cam_available", False)),
+        grad_cam_signed=bool(prediction.metadata.get("grad_cam_signed", False)),
+        grad_cam_target_class=prediction.metadata.get("grad_cam_target_class"),
         artifacts=artifacts, face_detected=face_detected, error=error, explanation=explanation,
         processing_time_ms=prediction.processing_time_ms if prediction.processing_time_ms is not None else round((time.perf_counter() - started) * 1000, 1),
     )
@@ -167,10 +194,11 @@ async def analyze_deepfake(request: DeepfakeRequest) -> DeepfakeResponse:
     score = round(max(valid), 1) if valid and status == PipelineStatus.COMPLETED else None
     return DeepfakeResponse(
         success=status in (PipelineStatus.COMPLETED, PipelineStatus.MOCK), status=status,
-        classification=("DEEPFAKE" if score is not None and score >= _flagged_threshold() else "AUTHENTIC") if score is not None else None,
+        classification=_classification_from_items(results) if score is not None else None,
         overall_score=score,
         score_type=(ScoreType.MODEL_SCORE_UNCALIBRATED if status == PipelineStatus.COMPLETED else ScoreType.MOCK if status == PipelineStatus.MOCK else None),
-        media_count=len(results), flagged_count=sum(1 for value in valid if value >= _flagged_threshold()) if status == PipelineStatus.COMPLETED else None,
+        media_count=len(results),
+        flagged_count=sum(1 for result in results if _is_deepfake_label(result.classification)) if status == PipelineStatus.COMPLETED else None,
         items=results,
         xai=XAIResult(factors=_legacy_factors(aggregate_explanations([item.explanation for item in results]))),
         explanation=aggregate_explanations([item.explanation for item in results]),
@@ -209,14 +237,18 @@ async def analyze_video_frames(request: VideoAnalysisRequest) -> DeepfakeRespons
     summary = MediaResult(
         id=request.id, src=request.src, type="video", deepfake_score=score,
         score_type=(ScoreType.MODEL_SCORE_UNCALIBRATED if status == PipelineStatus.COMPLETED else ScoreType.MOCK if status == PipelineStatus.MOCK else None),
-        classification=("DEEPFAKE" if score is not None and score >= _flagged_threshold() else "AUTHENTIC") if score is not None else None,
+        classification=_classification_from_items(completed, majority=True) if score is not None else None,
         confidence=None, status=status, model_version=frame_response.model_version,
         model_predictions=_aggregate_video_model_predictions(frame_response.items),
         face_bbox=representative.face_bbox if representative else None,
         face_count=max((item.face_count for item in completed), default=0),
+        analysis_scope=next((item.analysis_scope for item in completed if item.analysis_scope), None),
         face_findings=[finding for item in completed for finding in item.face_findings],
+        grad_cam_regions=[region for item in completed for region in item.grad_cam_regions],
         client_filter_stats=request.client_filter_stats,
         grad_cam_available=any(item.grad_cam_available for item in completed),
+        grad_cam_signed=any(item.grad_cam_signed for item in completed),
+        grad_cam_target_class=next((item.grad_cam_target_class for item in completed if item.grad_cam_target_class), None),
         artifacts=next((item.artifacts for item in completed if item.artifacts), []),
         face_detected=any(item.face_detected for item in completed),
         error=frame_response.error, analyzed_segment_start_seconds=request.segment_start_seconds,
@@ -233,6 +265,11 @@ async def analyze_video_frames(request: VideoAnalysisRequest) -> DeepfakeRespons
             face_bbox=item.face_bbox,
             face_count=item.face_count,
             face_findings=item.face_findings,
+            grad_cam_regions=item.grad_cam_regions,
+            analysis_scope=item.analysis_scope,
+            grad_cam_available=item.grad_cam_available,
+            grad_cam_signed=item.grad_cam_signed,
+            grad_cam_target_class=item.grad_cam_target_class,
             artifacts=item.artifacts,
             explanation=item.explanation,
         ) for frame, item in zip(request.frames, frame_response.items)],
@@ -240,7 +277,8 @@ async def analyze_video_frames(request: VideoAnalysisRequest) -> DeepfakeRespons
     return DeepfakeResponse(
         success=status in (PipelineStatus.COMPLETED, PipelineStatus.MOCK), status=status,
         classification=summary.classification, confidence=None, overall_score=score,
-        media_count=1, flagged_count=(sum(1 for item in completed if item.deepfake_score >= _flagged_threshold()) if status == PipelineStatus.COMPLETED else None),
+        media_count=1,
+        flagged_count=(1 if _is_deepfake_label(summary.classification) else 0) if status == PipelineStatus.COMPLETED else None,
         items=[summary], xai=frame_response.xai, explanation=frame_response.explanation, model_version=summary.model_version,
         processing_time_ms=round((time.perf_counter() - started) * 1000, 1), error=summary.error,
     )

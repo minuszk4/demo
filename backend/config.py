@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     # Optional Deepfake model list. When present, each configured adapter is
     # run and reported separately; a mean score remains explicitly uncalibrated.
     deepfake_models: list[dict[str, Any]] = Field(default_factory=list)
+    # Experimental detectors are exposed individually and loaded only when
+    # selected, keeping large trial checkpoints out of the active memory set.
+    deepfake_trial_models: list[dict[str, Any]] = Field(default_factory=list)
     mock_adapters: bool = False
     dinov2_checkpoint_path: Path = (
         Path(__file__).resolve().parent.parent / "moduleDeepfake" / "weights" / "dinov2_frequency_selected.keras"

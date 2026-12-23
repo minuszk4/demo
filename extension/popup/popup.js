@@ -15,7 +15,7 @@
 // CONFIG — Thay đổi API_BASE_URL khi deploy backend
 // ============================================================
 const CONFIG = {
-  API_BASE_URL: 'http://localhost:8000',
+  API_BASE_URL: 'http://127.0.0.1:8766',
   ENDPOINTS: {
     health: '/health',
     deepfake: '/api/v1/deepfake/analyze',
@@ -66,7 +66,7 @@ const State = {
     autoScan: false,
     showXai: true,
     riskThreshold: CONFIG.RISK_THRESHOLD,
-    deepfakeDetector: 'dinov2_frequency',
+    deepfakeDetector: 'dfds_efficientnet_b2',
   },
 };
 
@@ -234,9 +234,21 @@ function redactPhishingResultForStorage(result) {
 // ============================================================
 // API SERVICE — Swap ra model thật ở đây
 // ============================================================
+function buildApiHeaders(baseUrl, headers = {}) {
+  const result = { ...headers };
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase();
+    if (host.endsWith('.ngrok-free.dev') || host.endsWith('.ngrok.app') || host.endsWith('.ngrok.io')) {
+      result['ngrok-skip-browser-warning'] = 'true';
+    }
+  } catch { /* Invalid API URLs are reported by the connection check. */ }
+  return result;
+}
+
 const ApiService = {
   async checkHealth(baseUrl) {
     const res = await fetch(`${baseUrl}${CONFIG.ENDPOINTS.health}`, {
+      headers: buildApiHeaders(baseUrl),
       signal: AbortSignal.timeout(3000),
     });
     return res.json();
@@ -251,7 +263,7 @@ const ApiService = {
   async startMediaSession(mode, signal) {
     const res = await fetch(`${State.settings.apiEndpoint}/api/v1/deepfake/session`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: buildApiHeaders(State.settings.apiEndpoint, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({ mode }),
       signal: combineRequestTimeout(signal, 180000),
     });
@@ -269,6 +281,7 @@ const ApiService = {
     try {
       await fetch(`${State.settings.apiEndpoint}/api/v1/deepfake/session/${encodeURIComponent(sessionId)}`, {
         method: 'DELETE',
+        headers: buildApiHeaders(State.settings.apiEndpoint),
         signal: AbortSignal.timeout(3000),
       });
     } catch { /* Session expires server-side if the connection was lost. */ }
@@ -278,7 +291,7 @@ const ApiService = {
     const safePage = buildSafePagePayload(pageUrl);
     const res = await fetch(`${State.settings.apiEndpoint}${CONFIG.ENDPOINTS.deepfake}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Scan-Session-ID': sessionId },
+      headers: buildApiHeaders(State.settings.apiEndpoint, { 'Content-Type': 'application/json', 'X-Scan-Session-ID': sessionId }),
       body: JSON.stringify({
         url: safePage.url, media: mediaItems,
         detector_model: State.settings.deepfakeDetector || undefined,
@@ -298,7 +311,7 @@ const ApiService = {
     const safePage = buildSafePagePayload(pageUrl);
     const res = await fetch(`${State.settings.apiEndpoint}${CONFIG.ENDPOINTS.videoDeepfake}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: buildApiHeaders(State.settings.apiEndpoint, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         url: safePage.url, detector_model: State.settings.deepfakeDetector || undefined, ...payload,
       }),
@@ -326,7 +339,7 @@ const ApiService = {
 
     const res = await fetch(`${State.settings.apiEndpoint}${CONFIG.ENDPOINTS.phishing}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: buildApiHeaders(State.settings.apiEndpoint, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         url: safePage.url, model_url: safePage.model_url,
         content: pageContent, html_snapshot: safePage.html_snapshot, dom: safePage.dom
@@ -347,7 +360,7 @@ const ApiService = {
     if (!confirmRemotePageSubmission(true)) throw new Error('Đã hủy gửi dữ liệu trang tới API từ xa.');
     const res = await fetch(`${State.settings.apiEndpoint}${CONFIG.ENDPOINTS.fusion}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: buildApiHeaders(State.settings.apiEndpoint, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         url: safePage.url, model_url: safePage.model_url, media: mediaItems,
         detector_model: State.settings.deepfakeDetector || undefined,
@@ -2090,13 +2103,15 @@ function renderVideoFrameFindings(frameFindings, mediaName) {
           : 'Chưa có điểm';
         const hm = (face.artifacts || []).find(v => typeof v === 'string' && v.startsWith('data:image/'));
         const cap = `${mediaName} · Khung hình ${idx + 1} (${Number(frame.timestamp_seconds).toFixed(2)}s) · Mặt ${Number(face.face_index)} · ${fScore}`;
-        return `<div class="scanner-face-result"><strong>Mặt ${Number(face.face_index)} · ${fScore}</strong>${hm ? `<img class="gradcam-zoomable" src="${escapeHtml(hm)}" data-zoom-caption="${escapeHtml(cap)}" alt="Vùng chú ý khung hình ${idx + 1}" title="Bấm để phóng to vùng ảnh đáng chú ý" />` : ''}</div>`;
+        const camTitle = `Grad-CAM · màu ấm biểu thị vùng đóng góp dương cho nhãn ${getClassificationLabel(face.classification)}`;
+        return `<div class="scanner-face-result"><strong>Mặt ${Number(face.face_index)} · ${fScore}</strong>${hm ? `<img class="gradcam-zoomable" src="${escapeHtml(hm)}" data-zoom-caption="${escapeHtml(cap)}" alt="Grad-CAM khuôn mặt ${Number(face.face_index)} · ${escapeHtml(getClassificationLabel(face.classification))}" title="${escapeHtml(camTitle)} · bấm để phóng to" />` : ''}</div>`;
       }).join('')
       : (() => {
         const hm = (frame.artifacts || []).find(v => typeof v === 'string' && v.startsWith('data:image/'));
         if (!hm) return '';
         const cap = `${mediaName} · Khung hình ${idx + 1} (${Number(frame.timestamp_seconds).toFixed(2)}s) · ${frameScore}`;
-        return `<img class="gradcam-zoomable" src="${escapeHtml(hm)}" data-zoom-caption="${escapeHtml(cap)}" alt="Vùng chú ý khung hình ${idx + 1}" title="Bấm để phóng to vùng ảnh đáng chú ý" />`;
+        const camTitle = `Grad-CAM · màu ấm biểu thị vùng đóng góp dương cho nhãn ${getClassificationLabel(frame.classification)}`;
+        return `<img class="gradcam-zoomable" src="${escapeHtml(hm)}" data-zoom-caption="${escapeHtml(cap)}" alt="Grad-CAM khung hình ${idx + 1} · ${escapeHtml(getClassificationLabel(frame.classification))}" title="${escapeHtml(camTitle)} · bấm để phóng to" />`;
       })();
     const frameXai = (frame.explanation?.items || []).map(entry =>
       `<small class="scanner-xai"><strong>${escapeHtml(localizeUiText(entry.name))}</strong>${(entry.evidence || []).length ? `: ${(entry.evidence || []).map(v => escapeHtml(localizeUiText(v))).join(' | ')}` : ''}</small>`
@@ -2163,7 +2178,8 @@ function renderMediaScanner(message = '') {
       const faceScore = Number.isFinite(face.deepfake_score) ? `${escapeHtml(getClassificationLabel(face.classification))} · ${Number(face.deepfake_score).toFixed(1)}/100` : 'Chưa có điểm';
       const heatmap = (face.artifacts || []).find(value => typeof value === 'string' && value.startsWith('data:image/'));
       const caption = `${mediaName} · Mặt ${Number(face.face_index)} · ${faceScore}`;
-      return `<div class="scanner-face-result"><strong>Mặt ${Number(face.face_index)} · ${faceScore}</strong>${heatmap ? `<img class="gradcam-zoomable" src="${escapeHtml(heatmap)}" data-zoom-caption="${escapeHtml(caption)}" alt="Vùng ảnh đáng chú ý khuôn mặt ${Number(face.face_index)}" title="Bấm để phóng to vùng ảnh đáng chú ý" />` : ''}</div>`;
+      const camTitle = `Grad-CAM · màu ấm biểu thị vùng đóng góp dương cho nhãn ${getClassificationLabel(face.classification)}`;
+      return `<div class="scanner-face-result"><strong>Mặt ${Number(face.face_index)} · ${faceScore}</strong>${heatmap ? `<img class="gradcam-zoomable" src="${escapeHtml(heatmap)}" data-zoom-caption="${escapeHtml(caption)}" alt="Grad-CAM khuôn mặt ${Number(face.face_index)} · ${escapeHtml(getClassificationLabel(face.classification))}" title="${escapeHtml(camTitle)} · bấm để phóng to" />` : ''}</div>`;
     }).join('');
     const reasonText = hasFrames ? '' : summarizeFaceExplanation(result, validScore ? Number(result.deepfake_score) : null, result.explanation?.items || []);
     const reasonHtml = reasonText ? `<small class="scanner-xai">${escapeHtml(reasonText)}</small>` : '';
@@ -3716,9 +3732,12 @@ function syncDeepfakeDetectorOptions(health) {
   const requested = State.settings.deepfakeDetector || select.value;
   const fallback = health.model.default_detector || configured[0];
   const labels = {
-    dinov2_frequency: 'Bộ phân tích chuẩn (khuyên dùng)',
+    dinov2_frequency: 'DINOv2 ViT-B/14 + block-DCT · từng khuôn mặt',
     xception_frequency_v2: 'Bộ phân tích bổ sung 1',
     resnet18_best_model: 'Bộ phân tích bổ sung 2',
+    dfds_efficientnet_b2: 'DFDS · EfficientNet-B2 · từng khuôn mặt · thử nghiệm',
+    gend_dinov3_l: 'GenD · DINOv3 ViT-L/16 · từng khuôn mặt · thử nghiệm',
+    detectra_v3_full_image_ai: 'Detectra v3 · AI toàn ảnh · thử nghiệm',
   };
   select.replaceChildren();
   configured.forEach((name, idx) => {
