@@ -488,6 +488,7 @@ function localizeUiText(text) {
     'DINOv2 + block-DCT + Grad-CAM': 'Phân tích khuôn mặt & dấu vết chỉnh sửa',
     'DINOv2 + block-DCT': 'Phân tích khuôn mặt & dấu vết chỉnh sửa',
     'Grad-CAM trên crop khuôn mặt': 'Phân tích vùng khuôn mặt',
+    'Grad-CAM đa nhánh kết hợp patch không gian DINOv2 với đặc trưng DCT-8 và DCT-16 theo đầu ra hợp nhất.': 'Bản đồ màu thể hiện các vùng ảnh góp phần vào kết quả phân tích.',
     'Grad-CAM trên feature map DCT-8 đánh dấu vùng ảnh hưởng tương đối của nhánh tần số đến đầu ra hợp nhất.': 'Đã tạo bản đồ màu hiển thị vùng ảnh được hệ thống tập trung kiểm tra (bấm vào ảnh ở trên để phóng to).',
     'Hai nhánh đã hoàn tất. Kết quả Deepfake và Phishing được giữ riêng; mức liên hệ theo đồ thị DOM nằm trong multimodal_fusion.': 'Đã kiểm tra xong cả ảnh/video và trang web. Xem chi tiết từng mục ở trên hoặc phần đối chiếu bên dưới.',
     'Một nhánh chưa có kết quả hợp lệ; hãy xem trạng thái từng nhánh trước khi diễn giải đồ thị DOM.': 'Một phần kiểm tra chưa có kết quả đầy đủ; hãy xem chi tiết từng mục ở trên.',
@@ -610,8 +611,8 @@ function localizeUiText(text) {
   if (singleFaceMatch) return `Đã kiểm tra 1 khuôn mặt trong ảnh (${singleFaceMatch[1]}/100).`;
   const multiFaceMatch = /^Đã chấm\s+(\d+)\s+khuôn mặt riêng;\s+khuôn mặt số\s+\d+\s+có điểm cao nhất\s*\(([\d.]+)\/100\)/i.exec(raw);
   if (multiFaceMatch) return `Ảnh có ${multiFaceMatch[1]} khuôn mặt; kết quả lấy theo khuôn mặt có mức nghi ngờ cao nhất (${multiFaceMatch[2]}/100).`;
-  if (/^Điểm DINOv2 vượt ngưỡng/i.test(raw)) return 'Hệ thống nhận thấy khuôn mặt có dấu hiệu bất thường hoặc đã qua chỉnh sửa.';
-  if (/^Điểm DINOv2 nằm dưới ngưỡng/i.test(raw)) return 'Khuôn mặt trông tự nhiên, chưa thấy dấu hiệu chỉnh sửa hay giả mạo rõ rệt.';
+  if (/^Điểm (?:DINOv2 )?vượt ngưỡng/i.test(raw)) return 'Hệ thống nhận thấy khuôn mặt có dấu hiệu bất thường hoặc đã qua chỉnh sửa.';
+  if (/^Điểm (?:DINOv2 )?nằm dưới ngưỡng/i.test(raw)) return 'Khuôn mặt trông tự nhiên, chưa thấy dấu hiệu chỉnh sửa hay giả mạo rõ rệt.';
   return raw;
 }
 
