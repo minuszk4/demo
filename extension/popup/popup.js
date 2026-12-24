@@ -249,8 +249,9 @@ const ApiService = {
   async checkHealth(baseUrl) {
     const res = await fetch(`${baseUrl}${CONFIG.ENDPOINTS.health}`, {
       headers: buildApiHeaders(baseUrl),
-      signal: AbortSignal.timeout(3000),
+      signal: AbortSignal.timeout(12000),
     });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json();
   },
 
@@ -4282,8 +4283,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       syncDeepfakeDetectorOptions(health);
       resultEl.textContent = '✓ Kết nối thành công';
       resultEl.className = 'conn-result success';
-    } catch {
-      resultEl.textContent = '✗ Không thể kết nối. Hãy kiểm tra máy chủ phân tích đang chạy.';
+    } catch (error) {
+      const reason = error?.name === 'TimeoutError'
+        ? 'máy chủ phản hồi quá chậm.'
+        : error instanceof SyntaxError
+          ? 'máy chủ trả về phản hồi không phải JSON.'
+          : (error?.message || 'yêu cầu bị trình duyệt chặn hoặc máy chủ không phản hồi.');
+      resultEl.textContent = `✗ Không thể kết nối: ${reason}`;
       resultEl.className = 'conn-result error';
     }
   });
